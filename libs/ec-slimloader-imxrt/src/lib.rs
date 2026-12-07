@@ -6,6 +6,11 @@ mod fcb;
 #[cfg(not(feature = "non-secure"))]
 mod verification;
 
+// Cargo cannot make a dependency conditional on the absence of a feature.
+// Authentication uses this dependency only in secure builds.
+#[cfg(feature = "non-secure")]
+use imxrt_rom as _;
+
 #[cfg(feature = "empty-otfad")]
 #[link_section = ".otfad"]
 #[used]
