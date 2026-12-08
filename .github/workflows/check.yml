@@ -29,7 +29,7 @@ jobs:
       matrix:
         target: [thumbv8m.main-none-eabihf]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: true
       - name: rustup target add ${{ matrix.target }}
@@ -60,7 +60,7 @@ jobs:
         toolchain: [stable, beta]
         target: [thumbv8m.main-none-eabihf]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: true
       - name: Install ${{ matrix.toolchain }}
@@ -111,7 +111,7 @@ jobs:
       matrix:
         target: [thumbv8m.main-none-eabihf]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: true
       - name: Install nightly
@@ -141,7 +141,7 @@ jobs:
       matrix:
         target: [thumbv8m.main-none-eabihf]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: true
 
@@ -152,9 +152,6 @@ jobs:
 
       - name: rustup target add thumbv8m.main-none-eabihf
         run: rustup target add thumbv8m.main-none-eabihf
-
-      - name: cargo install cargo-batch
-        run: cargo install --git https://github.com/embassy-rs/cargo-batch cargo --bin cargo-batch --locked
 
       - name: cargo manual hack (libs)
         run: ./ci.sh
@@ -174,7 +171,7 @@ jobs:
       matrix:
         target: [thumbv8m.main-none-eabihf]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: true
       - name: Install stable
@@ -188,19 +185,23 @@ jobs:
           manifest-path: ./libs/Cargo.toml
           command: check
           arguments: --locked
+          command-arguments: --deny warnings
       - name: Cargo deny (examples)
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
           log-level: warn
           manifest-path: ./examples/rt685s/Cargo.toml
           command: check
-          arguments: --locked
+          arguments: --locked --config ./examples/rt685s/deny.toml
+          command-arguments: --deny warnings
       - name: Cargo deny (examples/mcxa-577app)
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
           log-level: warn
           manifest-path: ./examples/mcxa-577app/Cargo.toml
           command: check
+          arguments: --all-features --locked --config ./examples/mcxa-577app/deny.toml
+          command-arguments: --deny warnings
 
   msrv:
     # check that we can build using the minimal rust version that is specified by this crate
@@ -216,9 +217,9 @@ jobs:
     steps:
       - name: Install libudev (linux)
         run: |
-          sudo apt update
-          sudo apt install -y libudev-dev
-      - uses: actions/checkout@v4
+          sudo apt-get update
+          sudo apt-get install -y libudev-dev
+      - uses: actions/checkout@v5
         with:
           submodules: true
       - name: Install ${{ matrix.msrv }}
@@ -243,22 +244,22 @@ jobs:
 
   fuzz:
     runs-on: ubuntu-latest
-    name: ubuntu / stable / fuzz
+    name: ubuntu / nightly / fuzz
     strategy:
       fail-fast: false
       matrix:
         bin: [random-flash, interrupted]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: true
 
-      - name: Install stable
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install nightly
+        uses: dtolnay/rust-toolchain@nightly
 
       - name: cargo install cargo-fuzz
         run: cargo install cargo-fuzz --locked
 
       - name: cargo fuzz (libs/state)
-        run: cargo fuzz run --sanitizer none -j`nproc` ${{ matrix.bin }} -- -max_total_time=10
+        run: cargo fuzz run -j`nproc` ${{ matrix.bin }} -- -max_total_time=10
         working-directory: "./libs/ec-slimloader-state/fuzz"

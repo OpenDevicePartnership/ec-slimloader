@@ -73,7 +73,56 @@ pub fn protected_if<const TRUE: u32, R, E: FnOnce() -> u32, B: FnOnce() -> R>(
             false = const !TRUE,
             exp_tramp = sym fn_once_trampoline::<E, u32>,
             body_tramp = sym fn_once_trampoline::<B, R>,
+            // This target has only d0-d15. Rust 1.95's C ABI clobber list
+            // also includes the nonexistent d16-d31, producing an LLVM warning.
+            // AAPCS caller-saved s0-s15 alias d0-d7; s16-s31 are callee-saved.
+            // Keep the full ABI clobber list on all other ARM targets.
+            #[cfg(not(fault_rejection_thumbv8m_main_eabihf))]
             clobber_abi("C"),
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("r0") _,
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("r1") _,
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("r2") _,
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("r3") _,
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("r12") _,
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("r14") _,
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("s0") _,
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("s1") _,
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("s2") _,
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("s3") _,
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("s4") _,
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("s5") _,
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("s6") _,
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("s7") _,
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("s8") _,
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("s9") _,
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("s10") _,
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("s11") _,
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("s12") _,
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("s13") _,
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("s14") _,
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("s15") _,
         )
     }
 
