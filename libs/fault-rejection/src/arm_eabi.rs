@@ -85,8 +85,6 @@ pub fn protected_if<const TRUE: u32, R, E: FnOnce() -> u32, B: FnOnce() -> R>(
             #[cfg(not(fault_rejection_thumbv8m_main_eabihf))]
             clobber_abi("C"),
             #[cfg(fault_rejection_thumbv8m_main_eabihf)]
-            lateout("r0") _,
-            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
             lateout("r1") _,
             #[cfg(fault_rejection_thumbv8m_main_eabihf)]
             lateout("r2") _,
