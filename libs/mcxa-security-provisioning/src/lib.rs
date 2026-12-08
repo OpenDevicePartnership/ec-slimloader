@@ -386,33 +386,27 @@ impl Provisioner {
     pub fn check_rotkh<'image>(
         &mut self,
         mut peri: Peri<'_, peripherals::SGI0>,
-        images: impl Iterator<Item = &'image [u8]>,
+        mut images: impl Iterator<Item = &'image [u8]>,
     ) -> Result<&mut Self, ProvisionError> {
         const MAX_PROVISIONED_IMAGE_SIZE: u32 = 2 * 1024 * 1024; // Max 2MB flash.
-        let mut image_count = 0;
+        images
+            .try_fold(false, |_, image| {
+                let image = &image[..image.len().min(MAX_PROVISIONED_IMAGE_SIZE as usize)];
+                let image_header = ImageHeader::from_slice(image)?;
+                let image = &image[..image_header.image_length() as usize];
 
-        for image in images {
-            image_count += 1;
-            let image = &image[..image.len().min(MAX_PROVISIONED_IMAGE_SIZE as usize)];
-            let image_header = ImageHeader::from_slice(image)?;
-            let image = &image[..image_header.image_length() as usize];
+                let (image_ecdsa_rkth, image_pqc_rkth) =
+                    derive_image_rkth_pair(peri.reborrow(), image, image_header.extended_header_offset())?;
 
-            let (image_ecdsa_rkth, image_pqc_rkth) =
-                derive_image_rkth_pair(peri.reborrow(), image, image_header.extended_header_offset())?;
-
-            if image_ecdsa_rkth.as_words() != self.ifr.cmpa.rotkh {
-                return Err(ProvisionError::RotkhMismatch);
-            }
-            if image_pqc_rkth.as_words() != self.ifr.cmpa.pqc_rotkh {
-                return Err(ProvisionError::RotkhMismatch);
-            }
-        }
-
-        if image_count > 0 {
-            Ok(self)
-        } else {
-            Err(ProvisionError::NoImages)
-        }
+                if image_ecdsa_rkth.as_words() != self.ifr.cmpa.rotkh {
+                    return Err(ProvisionError::RotkhMismatch);
+                }
+                if image_pqc_rkth.as_words() != self.ifr.cmpa.pqc_rotkh {
+                    return Err(ProvisionError::RotkhMismatch);
+                }
+                Ok(true)
+            })
+            .and_then(|found| if found { Ok(self) } else { Err(ProvisionError::NoImages) })
     }
 
     /// Enables secure boot policies in CMPA.
