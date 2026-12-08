@@ -515,12 +515,17 @@ impl<C: McxaConfig + BootStatePolicy> Board for Mcxa<C> {
                 return ec_slimloader::BootError::Markers;
             }
 
+            // SAFETY: APP_BASES identifies the fixed internal-flash app banks,
+            // image_len fits within this bank, and authentication does not write
+            // the image. Keep the flash-memory boundary here, not in the parser.
+            let image = unsafe { core::slice::from_raw_parts(image_base, image_len as usize) };
+
             if !Self::follows_policy() {
                 return BootError::Integrity;
             }
 
             let Err(if_result) = protected_if::<{ NbootBoolValue::True as u32 }, _, _, _>(
-                || match verification::verify_authenticity(self.sgi.reborrow(), image_base, BootMode::load_from_ifr) {
+                || match verification::verify_authenticity(self.sgi.reborrow(), image, BootMode::load_from_ifr) {
                     Ok(result) => result as u32,
                     Err(error) => error as u32, // Error has no overlap in value with Nboot bool, so this is safe to do
                 },

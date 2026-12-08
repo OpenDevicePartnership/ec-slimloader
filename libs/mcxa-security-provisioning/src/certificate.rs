@@ -1,6 +1,5 @@
 // AHAB container + certificate parsing for MCXA family with PQC support.
 // Supports hybrid keys: ECDSA P-384 and ML-DSA-87.
-#![allow(clippy::not_unsafe_ptr_arg_deref)]
 use core::mem::size_of;
 
 use embassy_mcxa::{peripherals, Peri};
@@ -982,15 +981,18 @@ pub unsafe fn parse_srk_array<'a>(
 }
 
 /// Derive RKTH values for both ECDSA and ML-DSA from the AHAB container's SRK array. Returns the leftmost 48 bytes of the SHA-512 digest of the complete SRK table (header + records) for each algorithm.
-/// If any step fails, returns None for that RKTH.
+/// `container_offset` is relative to the start of `image`; all parsed data must fit within that slice.
 pub fn derive_image_rkth_pair<'d>(
     mut peri: Peri<'d, peripherals::SGI0>,
-    image_base: *const u8,
+    image: &[u8],
     container_offset: u32,
-    image_len: u32,
 ) -> Result<(Rkth, Rkth), DeriveError> {
+    let image_len = u32::try_from(image.len()).map_err(|_| CertError::TooLarge)?;
+    // SAFETY: the slice supplies valid, initialized, immutable storage for the
+    // entire parse and both hashes. The container parser bounds-checks the SRK
+    // array against this storage before returning its pointer and length.
     let srk_parsed = unsafe {
-        let ahab = parse_ahab_container(image_base, container_offset, image_len)?;
+        let ahab = parse_ahab_container(image.as_ptr(), container_offset, image_len)?;
         parse_srk_array(ahab.srk_array_ptr, ahab.srk_array_len)?
     };
 

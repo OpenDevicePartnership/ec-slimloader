@@ -376,33 +376,29 @@ impl Provisioner {
     }
 
     /// Checks if the rotkh in the IFR corresponds with data stored in flash.
-    /// This is done by calculating the hashes over the bytes stored at the addresses.
+    /// This is done by calculating the hashes over the supplied image slices.
     ///
-    /// Provide the starting addresses of the multiple SBL image splits or provide just one address if there's just one SBL image.
+    /// Provide a slice for each SBL image split, or just one slice for a single SBL image.
     ///
-    /// If no starting addresses are given, the function errors with [ProvisionError::NoImages]
+    /// If no images are given, the function errors with [ProvisionError::NoImages].
     /// Note that this check happens PRIOR TO actually committing the changes to flash,
     /// so checking the LIVE hashes in the IFR is the correct check.
-    pub fn check_rotkh(
+    pub fn check_rotkh<'image>(
         &mut self,
         mut peri: Peri<'_, peripherals::SGI0>,
-        starting_addresses: impl Iterator<Item = u32>,
+        images: impl Iterator<Item = &'image [u8]>,
     ) -> Result<&mut Self, ProvisionError> {
         const MAX_PROVISIONED_IMAGE_SIZE: u32 = 2 * 1024 * 1024; // Max 2MB flash.
         let mut image_count = 0;
 
-        for starting_address in starting_addresses {
+        for image in images {
             image_count += 1;
-            let image_base = starting_address as *const u8;
+            let image = &image[..image.len().min(MAX_PROVISIONED_IMAGE_SIZE as usize)];
+            let image_header = ImageHeader::from_slice(image)?;
+            let image = &image[..image_header.image_length() as usize];
 
-            let image_header = unsafe { ImageHeader::from_ptr(image_base, MAX_PROVISIONED_IMAGE_SIZE) }?;
-
-            let (image_ecdsa_rkth, image_pqc_rkth) = derive_image_rkth_pair(
-                peri.reborrow(),
-                image_base,
-                image_header.extended_header_offset(),
-                image_header.image_length(),
-            )?;
+            let (image_ecdsa_rkth, image_pqc_rkth) =
+                derive_image_rkth_pair(peri.reborrow(), image, image_header.extended_header_offset())?;
 
             if image_ecdsa_rkth.as_words() != self.ifr.cmpa.rotkh {
                 return Err(ProvisionError::RotkhMismatch);

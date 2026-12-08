@@ -29,6 +29,21 @@ pub struct ImageHeader {
 }
 
 impl ImageHeader {
+    /// Read and validate an image header within its backing slice.
+    pub fn from_slice(image: &[u8]) -> Result<Self, HeaderError> {
+        if image.len() < VectorAndHeaderRaw::SIZE {
+            return Err(HeaderError::LengthTooSmall);
+        }
+        let slot_size = u32::try_from(image.len()).map_err(|_| HeaderError::LengthTooLarge)?;
+        // SAFETY: the slice contains an initialized header and remains borrowed
+        // during the read. `from_ptr` checks alignment before dereferencing it.
+        let header = unsafe { Self::from_ptr(image.as_ptr(), slot_size) }?;
+        if header.image_length() < VectorAndHeaderRaw::SIZE as u32 {
+            return Err(HeaderError::LengthTooSmall);
+        }
+        Ok(header)
+    }
+
     /// Read the image header from the pointer location
     ///
     /// # Safety
@@ -93,4 +108,68 @@ pub enum HeaderError {
     CertOffset,
     Alignment,
     Type,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[repr(align(4))]
+    struct AlignedImage([u8; 68]);
+
+    fn signed_image() -> AlignedImage {
+        let mut image = AlignedImage([0; 68]);
+        image.0[0x20..0x24].copy_from_slice(&64u32.to_le_bytes());
+        image.0[0x24..0x28].copy_from_slice(&4u32.to_le_bytes());
+        image.0[0x28..0x2c].copy_from_slice(&0x30u32.to_le_bytes());
+        image
+    }
+
+    #[test]
+    fn slice_rejects_truncated_headers() {
+        let image = signed_image();
+        for len in 0..64 {
+            assert!(matches!(
+                ImageHeader::from_slice(&image.0[..len]),
+                Err(HeaderError::LengthTooSmall)
+            ));
+        }
+    }
+
+    #[test]
+    fn slice_rejects_image_length_beyond_backing_storage() {
+        let mut image = signed_image();
+        image.0[0x20..0x24].copy_from_slice(&65u32.to_le_bytes());
+        assert!(matches!(
+            ImageHeader::from_slice(&image.0[..64]),
+            Err(HeaderError::LengthTooLarge)
+        ));
+    }
+
+    #[test]
+    fn slice_rejects_image_length_smaller_than_header() {
+        let mut image = signed_image();
+        image.0[0x20..0x24].copy_from_slice(&63u32.to_le_bytes());
+        assert!(matches!(
+            ImageHeader::from_slice(&image.0[..64]),
+            Err(HeaderError::LengthTooSmall)
+        ));
+    }
+
+    #[test]
+    fn slice_accepts_image_fitting_backing_storage() {
+        let image = signed_image();
+        let header = ImageHeader::from_slice(&image.0[..64]).unwrap();
+        assert_eq!(header.image_length(), 64);
+        assert_eq!(header.extended_header_offset(), 0x30);
+    }
+
+    #[test]
+    fn slice_rejects_unaligned_header() {
+        let image = signed_image();
+        assert!(matches!(
+            ImageHeader::from_slice(&image.0[1..65]),
+            Err(HeaderError::Alignment)
+        ));
+    }
 }
