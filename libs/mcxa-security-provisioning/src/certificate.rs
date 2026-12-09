@@ -13,8 +13,9 @@ impl Rkth {
     pub fn as_words(self) -> [u32; 12] {
         // Native byte order
         let mut words = [0u32; 12];
-        for (word, bytes) in words.iter_mut().zip(self.0.chunks_exact(4)) {
-            *word = u32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        let (chunks, _) = self.0.as_chunks::<4>();
+        for (word, bytes) in words.iter_mut().zip(chunks) {
+            *word = u32::from_ne_bytes(*bytes);
         }
         words
     }
