@@ -29,7 +29,6 @@ pub fn protected_if<const TRUE: u32, R, E: FnOnce() -> u32, B: FnOnce() -> R>(
     let mut body = ManuallyDrop::new(body);
 
     let mut result = MaybeUninit::uninit();
-    let mut body_result = 0;
     let mut expression_value = !TRUE;
 
     unsafe {
@@ -69,7 +68,6 @@ pub fn protected_if<const TRUE: u32, R, E: FnOnce() -> u32, B: FnOnce() -> R>(
 
             "3:", // Exit the asm block
 
-            out("r0") body_result,
             in("r4") &mut expression,
             in("r5") &mut expression_value,
             in("r10") &mut body,
@@ -84,6 +82,8 @@ pub fn protected_if<const TRUE: u32, R, E: FnOnce() -> u32, B: FnOnce() -> R>(
             // Keep the full ABI clobber list on all other ARM targets.
             #[cfg(not(fault_rejection_thumbv8m_main_eabihf))]
             clobber_abi("C"),
+            #[cfg(fault_rejection_thumbv8m_main_eabihf)]
+            lateout("r0") _,
             #[cfg(fault_rejection_thumbv8m_main_eabihf)]
             lateout("r1") _,
             #[cfg(fault_rejection_thumbv8m_main_eabihf)]
@@ -129,7 +129,7 @@ pub fn protected_if<const TRUE: u32, R, E: FnOnce() -> u32, B: FnOnce() -> R>(
         )
     }
 
-    if expression_value == TRUE && body_result == 0 {
+    if expression_value == TRUE {
         Ok(unsafe { result.assume_init() })
     } else {
         // We did not run the body, so we should drop it here
@@ -138,10 +138,7 @@ pub fn protected_if<const TRUE: u32, R, E: FnOnce() -> u32, B: FnOnce() -> R>(
     }
 }
 
-unsafe extern "C" fn fn_once_trampoline<F: FnOnce() -> R, R>(
-    ctx: *mut core::ffi::c_void,
-    out: *mut core::ffi::c_void,
-) -> u32 {
+unsafe extern "C" fn fn_once_trampoline<F: FnOnce() -> R, R>(ctx: *mut core::ffi::c_void, out: *mut core::ffi::c_void) {
     let callback = unsafe { ctx.cast::<F>().read() };
 
     // Running the callback also consumes (and thus drops) it
@@ -150,6 +147,4 @@ unsafe extern "C" fn fn_once_trampoline<F: FnOnce() -> R, R>(
     // Prevent drop here, we'll be dropping in the caller frame
     let returned = ManuallyDrop::new(returned);
     unsafe { out.cast::<ManuallyDrop<R>>().write(returned) };
-
-    0
 }
