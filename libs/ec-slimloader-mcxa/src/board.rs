@@ -33,6 +33,18 @@ const MAX_SLOT_COUNT: usize = 2;
 /// Internal-flash base addresses of the two app banks (see `doc/memory.md`).
 const APP_BASES: [usize; MAX_SLOT_COUNT] = [0x0001_0000, 0x0010_8000];
 
+/// Size of each internal-flash app bank.
+const SLOT_SIZE: u32 = 0x000F_8000; // 992 KB
+
+/// End of internal flash on MCXA5xx (2 MB part).
+const INTERNAL_FLASH_END: usize = 0x0020_0000;
+
+// Compile-time proof that both app banks lie entirely within internal flash and
+// do not overlap, so a SLOT_SIZE-sized slice built from an APP_BASES entry can
+// never reach outside its bank. Editing the flash geometry must keep these true.
+const _: () = assert!(APP_BASES[0] + SLOT_SIZE as usize <= APP_BASES[1]);
+const _: () = assert!(APP_BASES[1] + SLOT_SIZE as usize <= INTERNAL_FLASH_END);
+
 /// Emulate journal
 #[cfg(not(all(target_os = "none", feature = "mcxa5xx")))]
 const JOURNAL_EMULATION_WINDOW: usize = 0x4000;
@@ -496,17 +508,20 @@ impl<C: McxaConfig + BootStatePolicy> Board for Mcxa<C> {
                 return BootError::Markers;
             }
 
-            const SLOT_SIZE: u32 = 0x000F_8000; // 992 KB
-            let image_base = app_base as *const u8;
-            let jump_address = image_base as *const u32;
-            let image_header =
-                match unsafe { mcxa_security_provisioning::header::ImageHeader::from_ptr(image_base, SLOT_SIZE) } {
-                    Ok(val) => val,
-                    Err(e) => {
-                        defmt_or_log::error!("Image header not ok: {:?}", e);
-                        return ec_slimloader::BootError::Markers;
-                    }
-                };
+            let jump_address = app_base as *const u32;
+            // SAFETY: app_base comes from APP_BASES, and the const asserts next
+            // to APP_BASES prove each SLOT_SIZE bank lies within always-readable
+            // internal XIP flash. Authentication does not write the image. This
+            // is the only place the flash memory map becomes a slice; everything
+            // downstream is bounds-checked safe code.
+            let slot = unsafe { core::slice::from_raw_parts(app_base as *const u8, SLOT_SIZE as usize) };
+            let image_header = match mcxa_security_provisioning::header::ImageHeader::from_slice(slot) {
+                Ok(val) => val,
+                Err(e) => {
+                    defmt_or_log::error!("Image header not ok: {:?}", e);
+                    return ec_slimloader::BootError::Markers;
+                }
+            };
 
             let image_len = image_header.image_length();
             let cert_offset = image_header.cert_block_offset();
@@ -515,10 +530,8 @@ impl<C: McxaConfig + BootStatePolicy> Board for Mcxa<C> {
                 return ec_slimloader::BootError::Markers;
             }
 
-            // SAFETY: APP_BASES identifies the fixed internal-flash app banks,
-            // image_len fits within this bank, and authentication does not write
-            // the image. Keep the flash-memory boundary here, not in the parser.
-            let image = unsafe { core::slice::from_raw_parts(image_base, image_len as usize) };
+            // In-bounds: from_slice guarantees image_len <= slot.len().
+            let image = &slot[..image_len as usize];
 
             if !Self::follows_policy() {
                 return BootError::Integrity;

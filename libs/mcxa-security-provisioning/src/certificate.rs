@@ -11,8 +11,12 @@ pub struct Rkth([u8; 48]);
 
 impl Rkth {
     pub fn as_words(self) -> [u32; 12] {
-        // Safety: Self has the proper align to be able to do this
-        unsafe { core::mem::transmute(self.0) }
+        // Native byte order
+        let mut words = [0u32; 12];
+        for (word, bytes) in words.iter_mut().zip(self.0.chunks_exact(4)) {
+            *word = u32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        }
+        words
     }
 
     pub fn as_bytes(&self) -> &[u8] {
@@ -22,13 +26,7 @@ impl Rkth {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CertError {
-    TooLarge,
-    Magic,
-    SizeField,
     Bounds,
-    EcType,
-    Offset,
-    SignatureMissing,
     Align,
     Tag,
     Version,
@@ -36,46 +34,29 @@ pub enum CertError {
 
 // ===== AHAB structures (per MCXN556S RM tables) =====
 
-/// Minimal parsed view to feed ROM authentication
-pub struct AhabParsed {
+/// Minimal parsed view to feed ROM authentication. All slices borrow from the parsed image.
+pub struct AhabParsed<'a> {
     pub container: AhabContainerHeaderRaw,
-    pub images: *const AhabImageEntryRaw,
+    /// `images_count` image entries in their raw [`AhabImageEntryRaw`] layout.
+    pub images: &'a [u8],
     pub images_count: usize,
     pub sigblk: AhabSignatureBlockRaw,
-    pub srk_array_ptr: *const u8,
-    pub srk_array_len: usize,
-    pub cert_ptr: *const u8,
-    pub cert_len: usize,
-    pub sig_ptr: *const u8,
-    pub sig_len: usize,
+    pub srk_array: &'a [u8],
+    /// `None` in SRK-only mode.
+    pub cert: Option<&'a [u8]>,
+    pub sig: &'a [u8],
 }
 
 /// Deeper parser structures
-pub struct ParsedSrkRecord<'a> {
-    pub hdr: &'a AhabSrkRecordRaw,
-}
-
 pub struct ParsedSrkTable<'a> {
-    pub hdr: &'a AhabSrkTableHeaderRaw,
-    pub records: &'a [AhabSrkRecordRaw],
+    pub hdr: AhabSrkTableHeaderRaw,
     pub raw_table_bytes: &'a [u8], // Complete 308-byte SRK table for RKTH calculation
 }
 
 pub struct ParsedSrkArray<'a> {
-    pub hdr: &'a AhabSrkArrayHeaderRaw,
+    pub hdr: AhabSrkArrayHeaderRaw,
     pub ecdsa_table: ParsedSrkTable<'a>, // ECDSA table (up to 4 ECDSA SRK records)
     pub mldsa_table: ParsedSrkTable<'a>, // ML-DSA table (up to 4 ML-DSA SRK records)
-}
-
-pub struct ParsedCertificate<'a> {
-    pub hdr: &'a AhabCertificateHeaderRaw,
-    pub payload: &'a [u8],
-    pub signature_region: &'a [u8],
-}
-
-pub struct ParsedSignatures<'a> {
-    pub hdr: &'a AhabSignatureHeaderRaw,
-    pub payload: &'a [u8],
 }
 
 fn sha512_rkth_48(peri: Peri<'_, peripherals::SGI0>, input: &[u8]) -> Option<[u8; 48]> {
@@ -98,6 +79,15 @@ pub struct AhabContainerHeaderRaw {
 }
 
 impl AhabContainerHeaderRaw {
+    fn from_bytes(bytes: &[u8]) -> Result<Self, CertError> {
+        Ok(Self {
+            word0: read_u32(bytes, 0)?,
+            flags: read_u32(bytes, 4)?,
+            word2: read_u32(bytes, 8)?,
+            word3: read_u32(bytes, 12)?,
+        })
+    }
+
     /// Get tag from word0 (bits 31-24)
     pub fn tag(&self) -> u8 {
         (self.word0 >> 24) as u8
@@ -220,6 +210,15 @@ pub struct AhabSignatureBlockRaw {
 }
 
 impl AhabSignatureBlockRaw {
+    fn from_bytes(bytes: &[u8]) -> Result<Self, CertError> {
+        Ok(Self {
+            word0: read_u32(bytes, 0)?,
+            word1: read_u32(bytes, 4)?,
+            word2: read_u32(bytes, 8)?,
+            reserved2: read_u32(bytes, 12)?,
+        })
+    }
+
     /// Get tag from word0 (bits 31-24)
     pub fn tag(&self) -> u8 {
         (self.word0 >> 24) as u8
@@ -310,6 +309,13 @@ pub struct AhabSrkArrayHeaderRaw {
 }
 
 impl AhabSrkArrayHeaderRaw {
+    fn from_bytes(bytes: &[u8]) -> Result<Self, CertError> {
+        Ok(Self {
+            word0: read_u32(bytes, 0)?,
+            word1: read_u32(bytes, 4)?,
+        })
+    }
+
     /// Get tag from word0 (bits 31-24)
     pub fn tag(&self) -> u8 {
         (self.word0 >> 24) as u8
@@ -355,6 +361,12 @@ pub struct AhabSrkTableHeaderRaw {
 }
 
 impl AhabSrkTableHeaderRaw {
+    fn from_bytes(bytes: &[u8]) -> Result<Self, CertError> {
+        Ok(Self {
+            word0: read_u32(bytes, 0)?,
+        })
+    }
+
     /// Get version from word0 (bits 31-24)
     pub fn version(&self) -> u8 {
         (self.word0 >> 24) as u8
@@ -495,6 +507,13 @@ pub struct AhabSrkDataHeaderRaw {
 }
 
 impl AhabSrkDataHeaderRaw {
+    fn from_bytes(bytes: &[u8]) -> Result<Self, CertError> {
+        Ok(Self {
+            word0: read_u32(bytes, 0)?,
+            word1: read_u32(bytes, 4)?,
+        })
+    }
+
     /// Get tag from word0 (bits 31-24)
     pub fn tag(&self) -> u8 {
         (self.word0 >> 24) as u8
@@ -555,6 +574,13 @@ pub struct AhabSignatureHeaderRaw {
 }
 
 impl AhabSignatureHeaderRaw {
+    fn from_bytes(bytes: &[u8]) -> Result<Self, CertError> {
+        Ok(Self {
+            word0: read_u32(bytes, 0)?,
+            reserved: read_u32(bytes, 4)?,
+        })
+    }
+
     /// Get tag from word0 (bits 31-24)
     pub fn tag(&self) -> u8 {
         (self.word0 >> 24) as u8
@@ -610,6 +636,16 @@ pub struct AhabCertificateHeaderRaw {
 }
 
 impl AhabCertificateHeaderRaw {
+    fn from_bytes(bytes: &[u8]) -> Result<Self, CertError> {
+        Ok(Self {
+            word0: read_u32(bytes, 0)?,
+            word1: read_u32(bytes, 4)?,
+            perm_data: read_array(bytes, 8)?,
+            fuse_version_word: read_u32(bytes, 20)?,
+            uuid: read_array(bytes, 24)?,
+        })
+    }
+
     /// Get tag from word0 (bits 31-24)
     pub fn tag(&self) -> u8 {
         (self.word0 >> 24) as u8
@@ -656,8 +692,26 @@ impl AhabCertificateHeaderRaw {
     }
 }
 
-fn is_aligned_4(ptr: *const u8) -> bool {
-    (ptr as usize).is_multiple_of(4)
+fn check_aligned_4(bytes: &[u8]) -> Result<(), CertError> {
+    if (bytes.as_ptr() as usize).is_multiple_of(4) {
+        Ok(())
+    } else {
+        Err(CertError::Align)
+    }
+}
+
+/// `len` bytes of `bytes` from `offset`, or [`CertError::Bounds`] if they do not fit.
+fn get_range(bytes: &[u8], offset: usize, len: usize) -> Result<&[u8], CertError> {
+    bytes.get(offset..checked_end(offset, len)?).ok_or(CertError::Bounds)
+}
+
+fn read_array<const N: usize>(bytes: &[u8], offset: usize) -> Result<[u8; N], CertError> {
+    get_range(bytes, offset, N)?.try_into().map_err(|_| CertError::Bounds)
+}
+
+/// Little-endian `u32` at `offset`: the AHAB byte order, and the order the Cortex-M33 reads.
+fn read_u32(bytes: &[u8], offset: usize) -> Result<u32, CertError> {
+    read_array(bytes, offset).map(u32::from_le_bytes)
 }
 
 #[inline(always)]
@@ -665,32 +719,15 @@ fn checked_end(start: usize, len: usize) -> Result<usize, CertError> {
     start.checked_add(len).ok_or(CertError::Bounds)
 }
 
-/// Parse AHAB container from given base pointer and offsets, returning structured views of components. Used to derive the SRK array table to compute RoTKH hashes.
-/// If certificate is absent (SRK-only mode), cert_ptr will be null and cert_len will be 0. Signature block is still required in SRK-only mode to provide signature offset and SRK array offset.
-///
-/// # Safety
-///
-/// `base` must be a valid pointer to a readable region of at least `image_len` bytes.
-pub unsafe fn parse_ahab_container(
-    base: *const u8,
-    container_offset: u32,
-    image_len: u32,
-) -> Result<AhabParsed, CertError> {
-    if container_offset >= image_len {
-        return Err(CertError::Bounds);
-    }
+/// Parse the AHAB container at `container_offset` in `image`, returning structured views of its components. Used to
+/// derive the SRK array table to compute RoTKH hashes.
+/// If the certificate is absent (SRK-only mode), `cert` is `None`. The signature block is still required in SRK-only
+/// mode to provide the signature offset and SRK array offset.
+pub fn parse_ahab_container(image: &[u8], container_offset: u32) -> Result<AhabParsed<'_>, CertError> {
     let start_offset = container_offset as usize;
-    let header_end = checked_end(start_offset, size_of::<AhabContainerHeaderRaw>())?;
-    if header_end > image_len as usize {
-        return Err(CertError::Bounds);
-    }
-    let start = unsafe { base.add(start_offset) };
-
-    if !is_aligned_4(start) {
-        return Err(CertError::Align);
-    }
-
-    let ch = unsafe { *start.cast::<AhabContainerHeaderRaw>() };
+    let header_bytes = get_range(image, start_offset, size_of::<AhabContainerHeaderRaw>())?;
+    check_aligned_4(header_bytes)?;
+    let ch = AhabContainerHeaderRaw::from_bytes(header_bytes)?;
 
     if ch.tag() != 0x87 {
         return Err(CertError::Tag);
@@ -700,283 +737,180 @@ pub unsafe fn parse_ahab_container(
         return Err(CertError::Version);
     }
     let total = ch.length() as usize;
-
-    let container_end = checked_end(start_offset, total)?;
-    if total == 0 || container_end > image_len as usize {
+    if total == 0 {
         return Err(CertError::Bounds);
     }
+    // The whole container. All offsets below are relative to its start, and every component must fit in it.
+    let container = get_range(image, start_offset, total)?;
 
     // Image array begins after header; calculate length from sigblk_offset
-    let image_array_start = unsafe { start.add(size_of::<AhabContainerHeaderRaw>()) };
-    let image_entry_size = size_of::<AhabImageEntryRaw>();
     let sigblk_offset = ch.signature_block_offset() as usize;
     if sigblk_offset < size_of::<AhabContainerHeaderRaw>() {
         return Err(CertError::Bounds);
     }
-    if checked_end(sigblk_offset, size_of::<AhabSignatureBlockRaw>())? > total {
-        return Err(CertError::Bounds);
-    }
+    let sigblk_bytes = get_range(container, sigblk_offset, size_of::<AhabSignatureBlockRaw>())?;
     let images_len = ch.image_count() as usize;
     if images_len == 0 || images_len > 3 {
         return Err(CertError::Bounds); // We want at least one executable image, AHAB supports up to 3 images.
     }
-    let image_array_end = checked_end(
-        size_of::<AhabContainerHeaderRaw>(),
-        images_len.checked_mul(image_entry_size).ok_or(CertError::Bounds)?,
-    )?;
-    if image_array_end > sigblk_offset {
+    let images_size = images_len
+        .checked_mul(size_of::<AhabImageEntryRaw>())
+        .ok_or(CertError::Bounds)?;
+    if checked_end(size_of::<AhabContainerHeaderRaw>(), images_size)? > sigblk_offset {
         return Err(CertError::Bounds);
     }
-
-    // Store image array pointer and count
-    let images_ptr = image_array_start as *const AhabImageEntryRaw;
+    let images = get_range(container, size_of::<AhabContainerHeaderRaw>(), images_size)?;
 
     // Signature block
-    let sigblk_ptr = unsafe { start.add(sigblk_offset) };
-
-    if !is_aligned_4(sigblk_ptr) {
-        return Err(CertError::Align);
-    }
-    let sigblk = unsafe { *sigblk_ptr.cast::<AhabSignatureBlockRaw>() };
+    check_aligned_4(sigblk_bytes)?;
+    let sigblk = AhabSignatureBlockRaw::from_bytes(sigblk_bytes)?;
 
     if sigblk.tag() != 0x90 || sigblk.version() != 0x01 {
         return Err(CertError::Tag);
     }
 
-    // SRK array raw slice
+    // SRK array
     let srk_array_offset = sigblk.srk_array_offset() as usize;
-    if checked_end(sigblk_offset, srk_array_offset)? > total {
-        return Err(CertError::Bounds);
-    }
-    if checked_end(sigblk_offset + srk_array_offset, size_of::<AhabSrkArrayHeaderRaw>())? > total {
-        return Err(CertError::Bounds);
-    }
-    let srk_array_ptr = unsafe { sigblk_ptr.add(srk_array_offset) };
-
-    if !is_aligned_4(srk_array_ptr) {
-        return Err(CertError::Align);
-    }
+    let srk_start = checked_end(sigblk_offset, srk_array_offset)?;
+    let srk_hdr_bytes = get_range(container, srk_start, size_of::<AhabSrkArrayHeaderRaw>())?;
+    check_aligned_4(srk_hdr_bytes)?;
     // Method 1: Use SRK array header's own length field
-    let srk_hdr = unsafe { *srk_array_ptr.cast::<AhabSrkArrayHeaderRaw>() };
+    let srk_hdr = AhabSrkArrayHeaderRaw::from_bytes(srk_hdr_bytes)?;
     let srk_header_len = srk_hdr.length() as usize;
 
     // Method 2: Calculate from offsets (signature_offset - srk_array_offset)
     let sig_offset = sigblk.signature_offset() as usize;
-    if checked_end(sigblk_offset, sig_offset)? > total {
+    let sig_start = checked_end(sigblk_offset, sig_offset)?;
+    if sig_start > total {
         return Err(CertError::Bounds);
     }
     let srk_offset_len = sig_offset.saturating_sub(srk_array_offset);
 
-    // Use the smaller of the two for safety (prevent buffer overrun)
-    let srk_array_len = core::cmp::min(srk_header_len, srk_offset_len);
+    // Use the smaller of the two, so the SRK array never runs into the signature.
+    let srk_array = get_range(container, srk_start, core::cmp::min(srk_header_len, srk_offset_len))?;
 
-    // Certificate raw slice
-    //Note that certificate may be absent (SRK-only mode), it is optional.
-    let (cert_ptr, cert_len) = if sigblk.cert_offset() == 0 {
+    // Certificate
+    // Note that certificate may be absent (SRK-only mode), it is optional.
+    let cert = if sigblk.cert_offset() == 0 {
         // SRK-only mode: no certificate present
-        (core::ptr::null(), 0)
+        None
     } else {
-        let cert_offset = sigblk.cert_offset() as usize;
-        if checked_end(sigblk_offset, cert_offset)? > total {
-            return Err(CertError::Bounds);
-        }
-        if checked_end(sigblk_offset + cert_offset, size_of::<AhabCertificateHeaderRaw>())? > total {
-            return Err(CertError::Bounds);
-        }
-        let cert_ptr = unsafe { sigblk_ptr.add(cert_offset) };
-        if !is_aligned_4(cert_ptr) {
-            return Err(CertError::Align);
-        }
+        let cert_start = checked_end(sigblk_offset, sigblk.cert_offset() as usize)?;
+        let cert_hdr_bytes = get_range(container, cert_start, size_of::<AhabCertificateHeaderRaw>())?;
+        check_aligned_4(cert_hdr_bytes)?;
         // Read certificate header to get its total length
-        let cert_hdr = unsafe { *cert_ptr.cast::<AhabCertificateHeaderRaw>() };
+        let cert_hdr = AhabCertificateHeaderRaw::from_bytes(cert_hdr_bytes)?;
 
         if cert_hdr.tag() != 0xAF || cert_hdr.version() != 0x02 {
             return Err(CertError::Tag);
         }
-        let cert_len = cert_hdr.length() as usize;
-        if checked_end(sigblk_offset + cert_offset, cert_len)? > total {
-            return Err(CertError::Bounds);
-        }
-        (cert_ptr, cert_len)
+        Some(get_range(container, cert_start, cert_hdr.length() as usize)?)
     };
-    // Signatures raw slice
-    if checked_end(sigblk_offset + sig_offset, size_of::<AhabSignatureHeaderRaw>())? > total {
-        return Err(CertError::Bounds);
-    }
-    let sig_ptr = unsafe { sigblk_ptr.add(sig_offset) };
-    if !is_aligned_4(sig_ptr) {
-        return Err(CertError::Align);
-    }
+
+    // Signatures
+    let sig_hdr_bytes = get_range(container, sig_start, size_of::<AhabSignatureHeaderRaw>())?;
+    check_aligned_4(sig_hdr_bytes)?;
     // Read signature header to measure length
-    let sig_hdr = unsafe { *sig_ptr.cast::<AhabSignatureHeaderRaw>() };
+    let sig_hdr = AhabSignatureHeaderRaw::from_bytes(sig_hdr_bytes)?;
 
     if sig_hdr.tag() != 0xD8 || sig_hdr.version() != 0x00 {
         return Err(CertError::Tag);
     }
-    let sig_len = sig_hdr.length() as usize;
-    if checked_end(sigblk_offset + sig_offset, sig_len)? > total {
-        return Err(CertError::Bounds);
-    }
+    let sig = get_range(container, sig_start, sig_hdr.length() as usize)?;
     defmt_or_log::trace!(
         "Parsed AHAB container: images={}, srk_array_len={}, cert_len={}, sig_len={}",
         images_len,
-        srk_array_len,
-        cert_len,
-        sig_len
+        srk_array.len(),
+        cert.map_or(0, <[u8]>::len),
+        sig.len()
     );
     Ok(AhabParsed {
         container: ch,
-        images: images_ptr,
+        images,
         images_count: images_len,
         sigblk,
-        srk_array_ptr,
-        srk_array_len,
-        cert_ptr,
-        cert_len,
-        sig_ptr,
-        sig_len,
+        srk_array,
+        cert,
+        sig,
     })
 }
 
 /// Deeper parsers: SRK array, certificate internals, signatures
 ///
 /// Parse SRK array: expects header followed by arrays of table offsets and data offsets.
-///
-/// # Safety
-///
-/// `srk_array_ptr` must be a valid pointer to a readable region of at least `srk_array_len` bytes.
-pub unsafe fn parse_srk_array<'a>(
-    srk_array_ptr: *const u8,
-    srk_array_len: usize,
-) -> Result<ParsedSrkArray<'a>, CertError> {
-    let base = srk_array_ptr;
-
-    if srk_array_len < size_of::<AhabSrkArrayHeaderRaw>() + 16 {
+pub fn parse_srk_array(srk_array: &[u8]) -> Result<ParsedSrkArray<'_>, CertError> {
+    if srk_array.len() < size_of::<AhabSrkArrayHeaderRaw>() + 16 {
         return Err(CertError::Bounds);
     }
-    if !is_aligned_4(base) {
-        return Err(CertError::Align);
-    }
+    check_aligned_4(srk_array)?;
 
-    let hdr = unsafe { &*(base as *const AhabSrkArrayHeaderRaw) };
+    let hdr = AhabSrkArrayHeaderRaw::from_bytes(srk_array)?;
 
     if hdr.tag() != 0x5A || hdr.version() != 0x00 {
         return Err(CertError::Tag);
     }
 
-    let count = hdr.srk_table_count() as usize;
-    if count != 2 {
+    if hdr.srk_table_count() != 2 {
         return Err(CertError::Bounds);
     } // Only hybrid mode supported (ECDSA + ML-DSA)
 
     // Sequential layout: ECDSA table starts immediately after header
-    let ecdsa_tbl_ptr = unsafe { base.add(size_of::<AhabSrkArrayHeaderRaw>()) };
-    if !is_aligned_4(ecdsa_tbl_ptr) {
-        return Err(CertError::Align);
-    }
-    let ecdsa_tbl_hdr = unsafe { &*(ecdsa_tbl_ptr as *const AhabSrkTableHeaderRaw) };
-
-    if ecdsa_tbl_hdr.tag() != 0xD7 || ecdsa_tbl_hdr.version() != 0x43 {
-        return Err(CertError::Tag);
-    }
-    let ecdsa_rec_count = ecdsa_tbl_hdr.record_count();
-    if ecdsa_rec_count > 4 {
-        return Err(CertError::Bounds);
-    }
-    let ecdsa_rec_base = unsafe { ecdsa_tbl_ptr.add(size_of::<AhabSrkTableHeaderRaw>()) as *const AhabSrkRecordRaw };
-    if !is_aligned_4(ecdsa_rec_base as *const u8) {
-        return Err(CertError::Align);
-    }
-
-    // Check if ECDSA table fits within bounds
     let ecdsa_tbl_offset = size_of::<AhabSrkArrayHeaderRaw>();
-    let ecdsa_tbl_total_size = checked_end(
-        size_of::<AhabSrkTableHeaderRaw>(),
-        ecdsa_rec_count
-            .checked_mul(size_of::<AhabSrkRecordRaw>())
-            .ok_or(CertError::Bounds)?,
-    )?;
-
-    if checked_end(ecdsa_tbl_offset, ecdsa_tbl_total_size)? > srk_array_len {
-        return Err(CertError::Bounds);
-    }
-
-    let ecdsa_records = unsafe { core::slice::from_raw_parts(ecdsa_rec_base, ecdsa_rec_count) };
-    let ecdsa_raw_table = unsafe { core::slice::from_raw_parts(ecdsa_tbl_ptr, ecdsa_tbl_total_size) };
+    let ecdsa_table = parse_srk_table(srk_array, ecdsa_tbl_offset)?;
 
     // Parse ML-DSA table (table 1) - starts after ECDSA table + ECDSA data
     // Find ECDSA data size first
-    let ecdsa_data_ptr = unsafe { ecdsa_tbl_ptr.add(ecdsa_tbl_total_size) };
-    let ecdsa_data_offset = checked_end(ecdsa_tbl_offset, ecdsa_tbl_total_size)?;
-    if checked_end(ecdsa_data_offset, size_of::<AhabSrkDataHeaderRaw>())? > srk_array_len {
-        return Err(CertError::Bounds);
-    }
-    if !is_aligned_4(ecdsa_data_ptr) {
-        return Err(CertError::Align);
-    }
-    let ecdsa_data_hdr = unsafe { &*(ecdsa_data_ptr as *const AhabSrkDataHeaderRaw) };
+    let ecdsa_data_offset = checked_end(ecdsa_tbl_offset, ecdsa_table.raw_table_bytes.len())?;
+    let ecdsa_data_hdr_bytes = get_range(srk_array, ecdsa_data_offset, size_of::<AhabSrkDataHeaderRaw>())?;
+    check_aligned_4(ecdsa_data_hdr_bytes)?;
+    let ecdsa_data_hdr = AhabSrkDataHeaderRaw::from_bytes(ecdsa_data_hdr_bytes)?;
     let ecdsa_data_total_size = ecdsa_data_hdr.length() as usize;
     if ecdsa_data_total_size < size_of::<AhabSrkDataHeaderRaw>() {
         return Err(CertError::Bounds);
     }
-    if checked_end(ecdsa_data_offset, ecdsa_data_total_size)? > srk_array_len {
-        return Err(CertError::Bounds);
-    }
-
-    let mldsa_tbl_ptr = unsafe { ecdsa_data_ptr.add(ecdsa_data_total_size) };
     let mldsa_tbl_offset = checked_end(ecdsa_data_offset, ecdsa_data_total_size)?;
-    if checked_end(mldsa_tbl_offset, size_of::<AhabSrkTableHeaderRaw>())? > srk_array_len {
+    if mldsa_tbl_offset > srk_array.len() {
         return Err(CertError::Bounds);
     }
-    if !is_aligned_4(mldsa_tbl_ptr) {
-        return Err(CertError::Align);
-    }
-    let mldsa_tbl_hdr = unsafe { &*(mldsa_tbl_ptr as *const AhabSrkTableHeaderRaw) };
 
-    if mldsa_tbl_hdr.tag() != 0xD7 || mldsa_tbl_hdr.version() != 0x43 {
+    let mldsa_table = parse_srk_table(srk_array, mldsa_tbl_offset)?;
+    defmt_or_log::trace!(
+        "Parsed SRK array: ECDSA records={}, ML-DSA records={}",
+        ecdsa_table.hdr.record_count(),
+        mldsa_table.hdr.record_count()
+    );
+    Ok(ParsedSrkArray {
+        hdr,
+        ecdsa_table,
+        mldsa_table,
+    })
+}
+
+/// Parse the SRK table at `offset` in the SRK array: a header followed by up to 4 SRK records.
+fn parse_srk_table(srk_array: &[u8], offset: usize) -> Result<ParsedSrkTable<'_>, CertError> {
+    let hdr_bytes = get_range(srk_array, offset, size_of::<AhabSrkTableHeaderRaw>())?;
+    check_aligned_4(hdr_bytes)?;
+    let hdr = AhabSrkTableHeaderRaw::from_bytes(hdr_bytes)?;
+
+    if hdr.tag() != 0xD7 || hdr.version() != 0x43 {
         return Err(CertError::Tag);
     }
-
-    let mldsa_rec_count = mldsa_tbl_hdr.record_count();
-    if mldsa_rec_count > 4 {
+    let rec_count = hdr.record_count();
+    if rec_count > 4 {
         return Err(CertError::Bounds);
     }
-    let mldsa_rec_base = unsafe { mldsa_tbl_ptr.add(size_of::<AhabSrkTableHeaderRaw>()) as *const AhabSrkRecordRaw };
-    if !is_aligned_4(mldsa_rec_base as *const u8) {
-        return Err(CertError::Align);
-    }
 
-    // Check if ML-DSA table fits within bounds
-    let mldsa_tbl_total_size = checked_end(
+    // Check if the table fits within bounds
+    let total_size = checked_end(
         size_of::<AhabSrkTableHeaderRaw>(),
-        mldsa_rec_count
+        rec_count
             .checked_mul(size_of::<AhabSrkRecordRaw>())
             .ok_or(CertError::Bounds)?,
     )?;
 
-    if checked_end(mldsa_tbl_offset, mldsa_tbl_total_size)? > srk_array_len {
-        return Err(CertError::Bounds);
-    }
-
-    let mldsa_records = unsafe { core::slice::from_raw_parts(mldsa_rec_base, mldsa_rec_count) };
-    let mldsa_raw_table = unsafe { core::slice::from_raw_parts(mldsa_tbl_ptr, mldsa_tbl_total_size) };
-    defmt_or_log::trace!(
-        "Parsed SRK array: ECDSA records={}, ML-DSA records={}",
-        ecdsa_rec_count,
-        mldsa_rec_count
-    );
-    Ok(ParsedSrkArray {
+    Ok(ParsedSrkTable {
         hdr,
-        ecdsa_table: ParsedSrkTable {
-            hdr: ecdsa_tbl_hdr,
-            records: ecdsa_records,
-            raw_table_bytes: ecdsa_raw_table,
-        },
-        mldsa_table: ParsedSrkTable {
-            hdr: mldsa_tbl_hdr,
-            records: mldsa_records,
-            raw_table_bytes: mldsa_raw_table,
-        },
+        raw_table_bytes: get_range(srk_array, offset, total_size)?,
     })
 }
 
@@ -987,14 +921,8 @@ pub fn derive_image_rkth_pair<'d>(
     image: &[u8],
     container_offset: u32,
 ) -> Result<(Rkth, Rkth), DeriveError> {
-    let image_len = u32::try_from(image.len()).map_err(|_| CertError::TooLarge)?;
-    // SAFETY: the slice supplies valid, initialized, immutable storage for the
-    // entire parse and both hashes. The container parser bounds-checks the SRK
-    // array against this storage before returning its pointer and length.
-    let srk_parsed = unsafe {
-        let ahab = parse_ahab_container(image.as_ptr(), container_offset, image_len)?;
-        parse_srk_array(ahab.srk_array_ptr, ahab.srk_array_len)?
-    };
+    let ahab = parse_ahab_container(image, container_offset)?;
+    let srk_parsed = parse_srk_array(ahab.srk_array)?;
 
     // Derive ECDSA RKTH from complete ECDSA table (header + records)
     let ecdsa_rkth = sha512_rkth_48(peri.reborrow(), srk_parsed.ecdsa_table.raw_table_bytes)
