@@ -52,8 +52,8 @@ pub fn protected_if<const TRUE: u32, R, E: FnOnce() -> u32, B: FnOnce() -> R>(
             "ldr r0, [r5]", // Get the expression value into r0
 
             "movw r1, #:lower16:{true}", // Load the true value
-            "movt r1, #:upper16:{true}",
             "movw r1, #:lower16:{true}", // Load it again in case it was skipped
+            "movt r1, #:upper16:{true}",
             "movt r1, #:upper16:{true}",
             "cmp r0, r1", // Compare the loaded value with the loaded 'true' value
 
