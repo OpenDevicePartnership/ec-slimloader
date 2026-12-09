@@ -1,5 +1,3 @@
-#![allow(clippy::not_unsafe_ptr_arg_deref)]
-
 use ec_slimloader::BootError;
 use embassy_mcxa::rom::{
     NbootBoolValue, NbootImgAuthParms, NbootRootKeyRevocation, NbootRootKeyType, NbootRootKeyUsage, NbootRotAuthParms,
@@ -74,9 +72,12 @@ fn load_nboot_auth_parms_from_ifr(ifr: &IFR) -> Result<NbootImgAuthParms, BootEr
 
 pub fn verify_authenticity<'d>(
     mut peri: Peri<'d, peripherals::SGI0>,
-    image_base: *const u8,
+    image: &[u8],
     boot_mode: impl FnOnce() -> BootMode,
 ) -> Result<NbootBoolValue, BootError> {
+    let image_header =
+        mcxa_security_provisioning::header::ImageHeader::from_slice(image).map_err(|_| BootError::Integrity)?;
+    let image = &image[..image_header.image_length() as usize];
     let ifr = unsafe { mcxa_ifr::IFR::current() };
 
     let mut parms = load_nboot_auth_parms_from_ifr(ifr)?;
@@ -91,19 +92,10 @@ pub fn verify_authenticity<'d>(
             // This makes the provisioning process easier. Once no longer in dev mode, this branch is not taken and
             // only the flashed keys are used
 
-            const MAX_FLASH_SLOT_SIZE: u32 = 2 * 1024 * 1024; // 2MB
-            let image_header =
-                unsafe { mcxa_security_provisioning::header::ImageHeader::from_ptr(image_base, MAX_FLASH_SLOT_SIZE) }
-                    .map_err(|_| BootError::Integrity)?;
-
             // Parse AHAB container once and derive both RKTH values
-            let (image_rkth, pqc_rkth) = derive_image_rkth_pair(
-                peri.reborrow(),
-                image_base,
-                image_header.extended_header_offset(),
-                image_header.image_length(),
-            )
-            .map_err(|_| BootError::Hash)?;
+            let (image_rkth, pqc_rkth) =
+                derive_image_rkth_pair(peri.reborrow(), image, image_header.extended_header_offset())
+                    .map_err(|_| BootError::Hash)?;
 
             parms.soc_rot_nvm.soc_rkh.copy_from_slice(&image_rkth.as_words());
             parms.soc_rot_nvm.soc_rkh_1.copy_from_slice(&pqc_rkth.as_words());
@@ -121,7 +113,7 @@ pub fn verify_authenticity<'d>(
 
     defmt_or_log::trace!("begin auth");
     let status = n_boot_api
-        .nboot_img_authenticate_romapi(image_base as u32, &mut parms)
+        .nboot_img_authenticate_romapi(image.as_ptr() as u32, &mut parms)
         .map_err(map_nboot_status_to_boot_error)?;
 
     match status {
