@@ -1,0 +1,42 @@
+# Keep exceptions specific to this workspace's dependency graph.
+[advisories]
+unmaintained = "all"
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "paste is transitive; upstream dependencies must migrate" },
+    { id = "RUSTSEC-2026-0110", reason = "bare-metal is transitive; upstream dependencies must migrate" },
+]
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "Unicode-3.0", "BSD-3-Clause"]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+skip = [
+    { crate = "embedded-hal@0.2.7", reason = "Cortex-M dependencies still use the pre-1.0 API" },
+    { crate = "nb@0.1.3", reason = "embedded-hal 0.2 compatibility dependency" },
+    { crate = "defmt@0.3.100", reason = "compatibility facade used by upstream dependencies" },
+    # embassy-mcxa needs git Embassy; application dependencies use releases.
+    { crate = "embassy-executor@0.10.0", reason = "git and crates.io sources required by upstream dependencies" },
+    { crate = "embassy-executor-macros@0.8.0", reason = "git and crates.io sources required by the two executors" },
+    { crate = "embassy-executor-timer-queue@0.1.0", reason = "released executor uses 0.1.0; git uses 0.1.1" },
+    { crate = "embassy-sync@0.8.0", reason = "git and crates.io sources required by upstream dependencies" },
+    { crate = "embassy-time@0.5.1", reason = "git and crates.io sources required by upstream dependencies" },
+    { crate = "rand_core@0.6.4", reason = "rand and Embassy dependencies require different major APIs" },
+    { crate = "rand_core@0.9.5", reason = "Embassy dependencies require both 0.9 and 0.10" },
+    { crate = "syn@2.0.119", reason = "Embassy macros still require syn 2" },
+]
+
+[sources]
+unknown-registry = "warn"
+unknown-git = "warn"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = [
+    "https://github.com/embassy-rs/embassy",
+    "https://github.com/embassy-rs/nxp-pac",
+    "https://github.com/embassy-rs/unitrait",
+]
+
+[sources.allow-org]
+github = ["OpenDevicePartnership"]

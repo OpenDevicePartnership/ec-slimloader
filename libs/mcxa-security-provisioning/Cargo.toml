@@ -1,0 +1,23 @@
+[package]
+name = "mcxa-security-provisioning"
+version = "0.2.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/OpenDevicePartnership/ec-slimloader"
+
+[lints]
+workspace = true
+
+[dependencies]
+cortex-m = { version = "0.7.7" }
+defmt = { version = "0.3", optional = true }
+defmt-or-log = { version = "0.2.3" }
+log = { version = "0.4", optional = true }
+embassy-mcxa = { workspace = true, features = ["mcxa5xx"] }
+mcxa-ifr = { path = "../mcxa-ifr" }
+
+[features]
+defmt = ["dep:defmt", "defmt-or-log/defmt", "embassy-mcxa/defmt"]
+log = ["dep:log", "defmt-or-log/log"]
+mcxa5xx = []
+mcxa5xxevk = []

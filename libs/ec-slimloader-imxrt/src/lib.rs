@@ -6,6 +6,11 @@ mod fcb;
 #[cfg(not(feature = "non-secure"))]
 mod verification;
 
+// Cargo cannot make a dependency conditional on the absence of a feature.
+// Authentication uses this dependency only in secure builds.
+#[cfg(feature = "non-secure")]
+use imxrt_rom as _;
+
 #[cfg(feature = "empty-otfad")]
 #[link_section = ".otfad"]
 #[used]
@@ -21,11 +26,11 @@ use ec_slimloader::{Board, BootError, BootStatePolicy};
 use ec_slimloader_state::flash::FlashJournal;
 use ec_slimloader_state::state::Slot;
 use embassy_embedded_hal::adapter::BlockingAsync;
+use embassy_imxrt::Peri;
 use embassy_imxrt::clocks::MainClkSrc;
 use embassy_imxrt::flexspi::embedded_storage::FlexSpiNorStorage;
 use embassy_imxrt::flexspi::nor_flash::FlexSpiNorFlash;
 use embassy_imxrt::peripherals::HASHCRYPT;
-use embassy_imxrt::Peri;
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embedded_storage_async::nor_flash::{NorFlash, ReadNorFlash};
 use heapless::Vec;

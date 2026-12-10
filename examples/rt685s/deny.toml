@@ -1,0 +1,34 @@
+# This workspace has a different graph from libs and the MCXA example. Keep
+# exceptions local so stale entries are still diagnosed, not globally hidden.
+[advisories]
+unmaintained = "all"
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "paste is transitive; upstream dependencies must migrate" },
+    { id = "RUSTSEC-2026-0110", reason = "bare-metal is transitive; upstream dependencies must migrate" },
+]
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "Unicode-3.0", "BSD-3-Clause", "Zlib"]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+skip = [
+    { crate = "embedded-hal@0.2.7", reason = "Cortex-M dependencies still use the pre-1.0 API" },
+    { crate = "nb@0.1.3", reason = "embedded-hal 0.2 compatibility dependency" },
+    { crate = "itertools@0.11.0", reason = "device-driver uses the older major API" },
+    { crate = "bitfield@0.13.2", reason = "cortex-m uses the older major API" },
+    { crate = "embassy-hal-internal@0.3.0", reason = "embassy-imxrt has not migrated to 0.4" },
+    { crate = "embedded-io@0.6.1", reason = "device-driver and embassy-imxrt require the 0.6 API" },
+    { crate = "embedded-io-async@0.6.1", reason = "device-driver and embassy-imxrt require the 0.6 API" },
+    { crate = "syn@2.0.119", reason = "device-driver and Embassy macros still require syn 2" },
+]
+
+[sources]
+unknown-registry = "warn"
+unknown-git = "warn"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+
+[sources.allow-org]
+github = ["OpenDevicePartnership"]
