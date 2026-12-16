@@ -150,6 +150,13 @@ jobs:
         with:
           components: rustfmt # required for device-driver
 
+      - name: Test MCXA image-header parser on host
+        run: |
+          rustc --edition=2021 --test \
+            libs/mcxa-security-provisioning/src/header.rs \
+            -D warnings -o "$RUNNER_TEMP/mcxa-header-tests"
+          "$RUNNER_TEMP/mcxa-header-tests"
+
       - name: rustup target add thumbv8m.main-none-eabihf
         run: rustup target add thumbv8m.main-none-eabihf
 

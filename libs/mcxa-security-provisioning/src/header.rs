@@ -22,6 +22,32 @@ pub struct VectorAndHeaderRaw {
 
 impl VectorAndHeaderRaw {
     pub const SIZE: usize = core::mem::size_of::<Self>(); // 0x40 bytes (16 x u32)
+
+    /// Decode the raw header from its first [`Self::SIZE`] bytes, little-endian:
+    /// the AHAB byte order, and the order the Cortex-M33 reads.
+    fn from_bytes(bytes: &[u8]) -> Self {
+        let word = |offset: usize| {
+            u32::from_le_bytes([bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]])
+        };
+        Self {
+            initial_sp: word(0x00),
+            reset: word(0x04),
+            nmi: word(0x08),
+            hard_fault: word(0x0C),
+            mem_manage: word(0x10),
+            bus_fault: word(0x14),
+            usage_fault: word(0x18),
+            secure_fault: word(0x1C),
+            image_length: word(0x20),
+            image_type: word(0x24),
+            extended_header_offset: word(0x28),
+            svc: word(0x2C),
+            debug_mon: word(0x30),
+            load_address: word(0x34),
+            pendsv: word(0x38),
+            systick: word(0x3C),
+        }
+    }
 }
 
 pub struct ImageHeader {
@@ -29,22 +55,23 @@ pub struct ImageHeader {
 }
 
 impl ImageHeader {
-    /// Read the image header from the pointer location
-    ///
-    /// # Safety
-    /// `ptr` must point to initialized, readable memory
-    pub unsafe fn from_ptr(ptr: *const u8, slot_size: u32) -> Result<Self, HeaderError> {
-        let ptr = ptr.cast::<VectorAndHeaderRaw>();
-
-        if !(ptr.is_aligned()) {
+    /// Read and validate an image header within its backing slice.
+    pub fn from_slice(image: &[u8]) -> Result<Self, HeaderError> {
+        let Some(header_bytes) = image.get(..VectorAndHeaderRaw::SIZE) else {
+            return Err(HeaderError::LengthTooSmall);
+        };
+        // The header doubles as the vector table, which the hardware requires
+        // to be word-aligned; a misaligned base means the caller sliced wrong.
+        if !(image.as_ptr() as usize).is_multiple_of(core::mem::align_of::<VectorAndHeaderRaw>()) {
             return Err(HeaderError::Alignment);
         }
-        if (slot_size as usize) < (core::mem::size_of::<VectorAndHeaderRaw>()) {
-            return Err(HeaderError::LengthTooSmall);
-        }
-        let raw = unsafe { *ptr };
+        let slot_size = u32::try_from(image.len()).map_err(|_| HeaderError::LengthTooLarge)?;
+        let raw = VectorAndHeaderRaw::from_bytes(header_bytes);
         if raw.image_length == 0 {
             return Err(HeaderError::LengthZero);
+        }
+        if raw.image_length < VectorAndHeaderRaw::SIZE as u32 {
+            return Err(HeaderError::LengthTooSmall);
         }
         if raw.image_length > slot_size {
             return Err(HeaderError::LengthTooLarge);
@@ -93,4 +120,68 @@ pub enum HeaderError {
     CertOffset,
     Alignment,
     Type,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[repr(align(4))]
+    struct AlignedImage([u8; 68]);
+
+    fn signed_image() -> AlignedImage {
+        let mut image = AlignedImage([0; 68]);
+        image.0[0x20..0x24].copy_from_slice(&64u32.to_le_bytes());
+        image.0[0x24..0x28].copy_from_slice(&4u32.to_le_bytes());
+        image.0[0x28..0x2c].copy_from_slice(&0x30u32.to_le_bytes());
+        image
+    }
+
+    #[test]
+    fn slice_rejects_truncated_headers() {
+        let image = signed_image();
+        for len in 0..64 {
+            assert!(matches!(
+                ImageHeader::from_slice(&image.0[..len]),
+                Err(HeaderError::LengthTooSmall)
+            ));
+        }
+    }
+
+    #[test]
+    fn slice_rejects_image_length_beyond_backing_storage() {
+        let mut image = signed_image();
+        image.0[0x20..0x24].copy_from_slice(&65u32.to_le_bytes());
+        assert!(matches!(
+            ImageHeader::from_slice(&image.0[..64]),
+            Err(HeaderError::LengthTooLarge)
+        ));
+    }
+
+    #[test]
+    fn slice_rejects_image_length_smaller_than_header() {
+        let mut image = signed_image();
+        image.0[0x20..0x24].copy_from_slice(&63u32.to_le_bytes());
+        assert!(matches!(
+            ImageHeader::from_slice(&image.0[..64]),
+            Err(HeaderError::LengthTooSmall)
+        ));
+    }
+
+    #[test]
+    fn slice_accepts_image_fitting_backing_storage() {
+        let image = signed_image();
+        let header = ImageHeader::from_slice(&image.0[..64]).unwrap();
+        assert_eq!(header.image_length(), 64);
+        assert_eq!(header.extended_header_offset(), 0x30);
+    }
+
+    #[test]
+    fn slice_rejects_unaligned_header() {
+        let image = signed_image();
+        assert!(matches!(
+            ImageHeader::from_slice(&image.0[1..65]),
+            Err(HeaderError::Alignment)
+        ));
+    }
 }
