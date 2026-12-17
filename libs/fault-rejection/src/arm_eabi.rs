@@ -51,6 +51,8 @@ pub fn protected_if<const TRUE: u32, R, E: FnOnce() -> u32, B: FnOnce() -> R>(
             "ldr r0, [r5]", // Get the expression value into r0
 
             "movw r1, #:lower16:{true}", // Load the true value
+            "movw r1, #:lower16:{true}", // Load it again in case it was skipped
+            "movt r1, #:upper16:{true}",
             "movt r1, #:upper16:{true}",
             "cmp r0, r1", // Compare the loaded value with the loaded 'true' value
 
@@ -59,9 +61,10 @@ pub fn protected_if<const TRUE: u32, R, E: FnOnce() -> u32, B: FnOnce() -> R>(
             "udf 0", // If the b was skipped, we crash the CPU
 
             "2:", // Execute the body
-            "mov r0, r10", // Load arg 0, pointer to the fnonce
+            "mov r0, r10", // Load arg 0, pointer to the ctx fnonce
             "mov r1, r11", // Load arg 1, pointer to the out parameter
             "bl {body_tramp}", // Call the trampoline, which will execute th fnonce
+            // On exit of the trampoline, r0 should be set to 0 (and not to r10). With this we can check if the body was executed
 
             "3:", // Exit the asm block
 
