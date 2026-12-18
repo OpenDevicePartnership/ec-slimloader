@@ -29,7 +29,7 @@ jobs:
       matrix:
         target: [thumbv8m.main-none-eabihf]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: true
       - name: rustup target add ${{ matrix.target }}
@@ -41,9 +41,12 @@ jobs:
       - name: cargo fmt --check (libs)
         run: cargo fmt --check
         working-directory: "./libs"
-      - name: cargo fmt --check (examples)
+      - name: cargo fmt --check (examples/rt685s)
         run: cargo fmt --check
         working-directory: "./examples/rt685s"
+      - name: cargo fmt --check (examples/mcxa-577app)
+        run: cargo fmt --check
+        working-directory: "./examples/mcxa-577app"
       - name: cargo fmt --check (bootloader-tool)
         run: cargo fmt --check
         working-directory: "./bootloader-tool"
@@ -57,7 +60,7 @@ jobs:
         toolchain: [stable, beta]
         target: [thumbv8m.main-none-eabihf]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: true
       - name: Install ${{ matrix.toolchain }}
@@ -70,9 +73,12 @@ jobs:
       - name: cargo clippy (libs)
         run: cargo clippy --locked --features mimxrt685s -- -F clippy::suspicious -D clippy::correctness -F clippy::perf -F clippy::style
         working-directory: "./libs"
-      - name: cargo clippy (examples)
+      - name: cargo clippy (examples/rt685s)
         run: cargo clippy --locked -- -F clippy::suspicious -D clippy::correctness -F clippy::perf -F clippy::style
         working-directory: "./examples/rt685s"
+      - name: cargo clippy (examples/mcxa-577app)
+        run: cargo clippy --locked -- -F clippy::suspicious -D clippy::correctness -F clippy::perf -F clippy::style
+        working-directory: "./examples/mcxa-577app"
       - name: cargo clippy (bootloader-tool)
         run: cargo clippy --locked -- -D clippy::suspicious -D clippy::correctness -D clippy::perf -D clippy::style
         working-directory: "./bootloader-tool"
@@ -105,7 +111,7 @@ jobs:
       matrix:
         target: [thumbv8m.main-none-eabihf]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: true
       - name: Install nightly
@@ -119,7 +125,7 @@ jobs:
         working-directory: "./libs"
         env:
           RUSTDOCFLAGS: --cfg docsrs
-      - name: cargo doc (examples)
+      - name: cargo doc (examples/rt685s)
         run: cargo doc --locked --no-deps
         working-directory: "./examples/rt685s"
         env:
@@ -135,7 +141,7 @@ jobs:
       matrix:
         target: [thumbv8m.main-none-eabihf]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: true
 
@@ -144,11 +150,15 @@ jobs:
         with:
           components: rustfmt # required for device-driver
 
+      - name: Test MCXA image-header parser on host
+        run: |
+          rustc --edition=2021 --test \
+            libs/mcxa-security-provisioning/src/header.rs \
+            -D warnings -o "$RUNNER_TEMP/mcxa-header-tests"
+          "$RUNNER_TEMP/mcxa-header-tests"
+
       - name: rustup target add thumbv8m.main-none-eabihf
         run: rustup target add thumbv8m.main-none-eabihf
-
-      - name: cargo install cargo-batch
-        run: cargo install --git https://github.com/embassy-rs/cargo-batch cargo --bin cargo-batch --locked
 
       - name: cargo manual hack (libs)
         run: ./ci.sh
@@ -168,7 +178,7 @@ jobs:
       matrix:
         target: [thumbv8m.main-none-eabihf]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: true
       - name: Install stable
@@ -182,13 +192,23 @@ jobs:
           manifest-path: ./libs/Cargo.toml
           command: check
           arguments: --locked
+          command-arguments: --deny warnings
       - name: Cargo deny (examples)
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
           log-level: warn
           manifest-path: ./examples/rt685s/Cargo.toml
           command: check
-          arguments: --locked
+          arguments: --locked --config ./examples/rt685s/deny.toml
+          command-arguments: --deny warnings
+      - name: Cargo deny (examples/mcxa-577app)
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          log-level: warn
+          manifest-path: ./examples/mcxa-577app/Cargo.toml
+          command: check
+          arguments: --all-features --locked --config ./examples/mcxa-577app/deny.toml
+          command-arguments: --deny warnings
 
   msrv:
     # check that we can build using the minimal rust version that is specified by this crate
@@ -198,15 +218,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        msrv: ["1.93"] # fixed 1.31.0 requires 1.93 or later
+        msrv: ["1.95"]
         target: [thumbv8m.main-none-eabihf]
     name: ubuntu / MSRV ${{ matrix.msrv }}
     steps:
       - name: Install libudev (linux)
         run: |
-          sudo apt update
-          sudo apt install -y libudev-dev
-      - uses: actions/checkout@v4
+          sudo apt-get update
+          sudo apt-get install -y libudev-dev
+      - uses: actions/checkout@v5
         with:
           submodules: true
       - name: Install ${{ matrix.msrv }}
@@ -219,31 +239,34 @@ jobs:
       - name: cargo +${{ matrix.msrv }} check (libs)
         run: cargo check --locked --features mimxrt685s
         working-directory: "./libs"
-      - name: cargo +${{ matrix.msrv }} check (examples)
+      - name: cargo +${{ matrix.msrv }} check (examples/rt685s)
         run: cargo check --locked
         working-directory: "./examples/rt685s"
+      - name: cargo +${{ matrix.msrv }} check (examples/mcxa-577app)
+        run: cargo check
+        working-directory: "./examples/mcxa-577app"
       - name: cargo +${{ matrix.msrv }} check (bootloader-tool)
         run: cargo check --locked
         working-directory: "./bootloader-tool"
 
   fuzz:
     runs-on: ubuntu-latest
-    name: ubuntu / stable / fuzz
+    name: ubuntu / nightly / fuzz
     strategy:
       fail-fast: false
       matrix:
         bin: [random-flash, interrupted]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           submodules: true
 
-      - name: Install stable
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install nightly
+        uses: dtolnay/rust-toolchain@nightly
 
       - name: cargo install cargo-fuzz
         run: cargo install cargo-fuzz --locked
 
       - name: cargo fuzz (libs/state)
-        run: cargo fuzz run --sanitizer none -j`nproc` ${{ matrix.bin }} -- -max_total_time=10
+        run: cargo fuzz run -j`nproc` ${{ matrix.bin }} -- -max_total_time=10
         working-directory: "./libs/ec-slimloader-state/fuzz"
