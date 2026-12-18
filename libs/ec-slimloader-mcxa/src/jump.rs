@@ -24,6 +24,9 @@ pub unsafe fn jump_to_image(entry: *const u32) -> ! {
             priority.write(0);
         }
 
+        // Re-enable interrupts globally to match boot-up environment.
+        cortex_m::interrupt::enable();
+
         let p = cortex_m::Peripherals::steal();
         p.SCB.vtor.write(entry as u32);
 
