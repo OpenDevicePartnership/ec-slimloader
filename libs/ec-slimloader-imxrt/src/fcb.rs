@@ -111,7 +111,7 @@ static FCB_A1NOR: FlexSPIFlashConfigurationBlock = FlexSPIFlashConfigurationBloc
     .flash_state_ctx(0);
 
 #[cfg(feature = "imxrt-fcb-1spi-b1-nor")]
-#[link_section = ".fcb"]
+#[unsafe(link_section = ".fcb")]
 #[used]
 static FCB_B1NOR: FlexSPIFlashConfigurationBlock = FlexSPIFlashConfigurationBlock::build()
     .device_mode_cfg_enable(0)
