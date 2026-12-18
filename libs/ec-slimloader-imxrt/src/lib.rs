@@ -12,7 +12,7 @@ mod verification;
 use imxrt_rom as _;
 
 #[cfg(feature = "empty-otfad")]
-#[link_section = ".otfad"]
+#[unsafe(link_section = ".otfad")]
 #[used]
 static OTFAD: [u8; 256] = [0x00; 256];
 
